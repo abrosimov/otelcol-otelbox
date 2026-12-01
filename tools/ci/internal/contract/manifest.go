@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -30,57 +31,78 @@ type ManifestResolution struct {
 	Replacements    []string
 }
 
-func ResolveManifest(input io.Reader) (ManifestResolution, error) {
+type scannedManifest struct {
+	versions      []string
+	upstreamPins  []string
+	componentPins []componentPin
+	replacements  [][]string
+}
+
+func scanManifest(input io.Reader) (scannedManifest, error) {
 	scanner := bufio.NewScanner(input)
-	var versions []string
-	var upstreamPins []string
-	var componentPins []componentPin
-	var replacements [][]string
+	var manifest scannedManifest
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "  version:") {
 			fields := strings.Fields(line)
 			if len(fields) != 2 || fields[0] != "version:" {
-				return ManifestResolution{}, fmt.Errorf("dist.version must be one unquoted scalar")
+				return scannedManifest{}, fmt.Errorf("dist.version must be one unquoted scalar")
 			}
-			versions = append(versions, fields[1])
+			manifest.versions = append(manifest.versions, fields[1])
 		}
 
 		fields := strings.Fields(line)
 		if len(fields) > 1 && fields[0] == "-" && slices.Contains(fields, "=>") {
-			replacements = append(replacements, fields[1:])
+			manifest.replacements = append(manifest.replacements, fields[1:])
 			continue
 		}
 		if len(fields) != 4 || fields[0] != "-" || fields[1] != "gomod:" {
 			continue
 		}
-		componentPins = append(componentPins, componentPin{module: fields[2], version: fields[3]})
+		manifest.componentPins = append(manifest.componentPins, componentPin{module: fields[2], version: fields[3]})
 		if fields[2] == "go.opentelemetry.io/collector/receiver/otlpreceiver" {
-			upstreamPins = append(upstreamPins, fields[3])
+			manifest.upstreamPins = append(manifest.upstreamPins, fields[3])
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return ManifestResolution{}, fmt.Errorf("read manifest: %w", err)
+		return scannedManifest{}, fmt.Errorf("read manifest: %w", err)
 	}
+	return manifest, nil
+}
+
+func (manifest scannedManifest) upstreamPin() (string, error) {
+	if len(manifest.upstreamPins) != 1 {
+		return "", fmt.Errorf("manifest must contain exactly one otlpreceiver pin, got %d", len(manifest.upstreamPins))
+	}
+	upstreamPin := manifest.upstreamPins[0]
+	if !strings.HasPrefix(upstreamPin, "v") || !semanticVersion.MatchString(strings.TrimPrefix(upstreamPin, "v")) {
+		return "", fmt.Errorf("otlpreceiver pin must be a stable semantic version prefixed with v, got %q", upstreamPin)
+	}
+	return upstreamPin, nil
+}
+
+func ResolveManifest(input io.Reader) (ManifestResolution, error) {
+	manifest, err := scanManifest(input)
+	if err != nil {
+		return ManifestResolution{}, err
+	}
+	versions := manifest.versions
 	if len(versions) != 1 {
 		return ManifestResolution{}, fmt.Errorf("manifest must contain exactly one dist.version, got %d", len(versions))
 	}
 	if !semanticVersion.MatchString(versions[0]) {
 		return ManifestResolution{}, fmt.Errorf("dist.version must be an unquoted stable semantic version, got %q", versions[0])
 	}
-	if len(upstreamPins) != 1 {
-		return ManifestResolution{}, fmt.Errorf("manifest must contain exactly one otlpreceiver pin, got %d", len(upstreamPins))
-	}
-	upstreamPin := upstreamPins[0]
-	if !strings.HasPrefix(upstreamPin, "v") || !semanticVersion.MatchString(strings.TrimPrefix(upstreamPin, "v")) {
-		return ManifestResolution{}, fmt.Errorf("otlpreceiver pin must be a stable semantic version prefixed with v, got %q", upstreamPin)
-	}
-	if err := checkComponentPins(componentPins, upstreamPin); err != nil {
+	upstreamPin, err := manifest.upstreamPin()
+	if err != nil {
 		return ManifestResolution{}, err
 	}
-	normalised := make([]string, 0, len(replacements))
-	for _, replacement := range replacements {
+	if err := checkComponentPins(manifest.componentPins, upstreamPin); err != nil {
+		return ManifestResolution{}, err
+	}
+	normalised := make([]string, 0, len(manifest.replacements))
+	for _, replacement := range manifest.replacements {
 		if err := checkReplacement(replacement, upstreamPin); err != nil {
 			return ManifestResolution{}, err
 		}
@@ -131,17 +153,65 @@ func onPatchLine(version, release string) bool {
 	return versionErr == nil && releaseErr == nil && versionPatch >= releasePatch
 }
 
+type Replacement struct {
+	Module  string
+	Target  string
+	Version string
+}
+
+func (replacement Replacement) String() string {
+	return replacement.Module + " => " + replacement.Target + " " + replacement.Version
+}
+
+type ForkManifest struct {
+	UpstreamPin string
+	Replacement Replacement
+}
+
+func (manifest ForkManifest) ReplacementBasedOnPin() bool {
+	return basedOnRelease(manifest.Replacement.Version, manifest.UpstreamPin)
+}
+
+// Unlike ResolveManifest, this accepts a replacement that is not yet based on
+// the upstream pin: that is the state a fork re-base starts from.
+func ReadForkManifest(input io.Reader) (ForkManifest, error) {
+	manifest, err := scanManifest(input)
+	if err != nil {
+		return ForkManifest{}, err
+	}
+	upstreamPin, err := manifest.upstreamPin()
+	if err != nil {
+		return ForkManifest{}, err
+	}
+	if len(manifest.replacements) != 1 {
+		return ForkManifest{}, fmt.Errorf("manifest must contain exactly one replacement, got %d", len(manifest.replacements))
+	}
+	replacement, err := parseReplacement(manifest.replacements[0])
+	if err != nil {
+		return ForkManifest{}, err
+	}
+	return ForkManifest{UpstreamPin: upstreamPin, Replacement: replacement}, nil
+}
+
 // A version-form left side would stop applying silently once MVS selects another version.
-func checkReplacement(fields []string, upstreamPin string) error {
+func parseReplacement(fields []string) (Replacement, error) {
 	text := strings.Join(fields, " ")
 	if len(fields) != 4 || fields[1] != "=>" {
-		return fmt.Errorf("replacement %q must have the form <module> => <module> <version>", text)
+		return Replacement{}, fmt.Errorf("replacement %q must have the form <module> => <module> <version>", text)
 	}
 	if !strings.HasPrefix(fields[0], "go.opentelemetry.io/collector/") {
-		return fmt.Errorf("replacement %q replaces a module outside the Collector core", text)
+		return Replacement{}, fmt.Errorf("replacement %q replaces a module outside the Collector core", text)
 	}
-	if !basedOnRelease(fields[3], upstreamPin) {
-		return fmt.Errorf("replacement %q is not based on the upstream pin %s; re-base the fork", text, upstreamPin)
+	return Replacement{Module: fields[0], Target: fields[2], Version: fields[3]}, nil
+}
+
+func checkReplacement(fields []string, upstreamPin string) error {
+	replacement, err := parseReplacement(fields)
+	if err != nil {
+		return err
+	}
+	if !basedOnRelease(replacement.Version, upstreamPin) {
+		return fmt.Errorf("replacement %q is not based on the upstream pin %s; re-base the fork", replacement, upstreamPin)
 	}
 	return nil
 }
@@ -161,6 +231,46 @@ func basedOnRelease(version, release string) bool {
 	prefix := fmt.Sprintf("v%s.%s.%d", parts[1], parts[2], patch+1)
 	tag, found := strings.CutPrefix(version, prefix)
 	return found && pseudoVersionTag.MatchString(tag)
+}
+
+func PseudoVersionBase(version string) (string, error) {
+	release, tag, found := strings.Cut(version, "-")
+	parts := semanticVersion.FindStringSubmatch(strings.TrimPrefix(release, "v"))
+	if !found || !strings.HasPrefix(release, "v") || parts == nil || parts[3] == "0" || !pseudoVersionTag.MatchString("-"+tag) {
+		return "", fmt.Errorf("%q is not a pseudo-version based on a release", version)
+	}
+	patch, err := strconv.Atoi(parts[3])
+	if err != nil {
+		return "", fmt.Errorf("parse patch of %q: %w", version, err)
+	}
+	return fmt.Sprintf("v%s.%s.%d", parts[1], parts[2], patch-1), nil
+}
+
+func PseudoVersionRevision(version string) (string, error) {
+	if _, err := PseudoVersionBase(version); err != nil {
+		return "", err
+	}
+	return version[len(version)-12:], nil
+}
+
+// Go's rule for a commit that descends from the release tag of its module.
+func PseudoVersion(release string, committed time.Time, revision string) (string, error) {
+	parts := semanticVersion.FindStringSubmatch(strings.TrimPrefix(release, "v"))
+	if !strings.HasPrefix(release, "v") || parts == nil {
+		return "", fmt.Errorf("release %q is not a stable semantic version prefixed with v", release)
+	}
+	if len(revision) < 12 {
+		return "", fmt.Errorf("revision %q is shorter than 12 characters", revision)
+	}
+	patch, err := strconv.Atoi(parts[3])
+	if err != nil {
+		return "", fmt.Errorf("parse patch of %q: %w", release, err)
+	}
+	version := fmt.Sprintf("v%s.%s.%d-0.%s-%s", parts[1], parts[2], patch+1, committed.UTC().Format("20060102150405"), revision[:12])
+	if !basedOnRelease(version, release) {
+		return "", fmt.Errorf("revision %q committed at %s does not form a pseudo-version on %s", revision, committed.UTC().Format(time.RFC3339), release)
+	}
+	return version, nil
 }
 
 func CheckAdaptationReplacements(replacements []string, paths []string) error {

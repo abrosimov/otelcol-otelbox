@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveManifest(t *testing.T) {
@@ -238,6 +239,269 @@ require (
 		if _, err := CheckAdaptationModules("v0.158.0", []string{path}); err == nil {
 			t.Fatalf("CheckAdaptationModules(%q) error = nil", path)
 		}
+	}
+}
+
+func TestReadForkManifest(t *testing.T) {
+	const staleReplacement = "go.opentelemetry.io/collector/exporter/exporterhelper => example.com/fork/exporter/exporterhelper v0.157.1-0.20261112140826-33b610adf7d3"
+
+	manifest, err := ReadForkManifest(strings.NewReader(manifestWithReplacement(staleReplacement)))
+	requireNoError(t, err)
+
+	want := Replacement{
+		Module:  "go.opentelemetry.io/collector/exporter/exporterhelper",
+		Target:  "example.com/fork/exporter/exporterhelper",
+		Version: "v0.157.1-0.20261112140826-33b610adf7d3",
+	}
+	if manifest.UpstreamPin != "v0.158.0" || manifest.Replacement != want {
+		t.Fatalf("ReadForkManifest() = %+v, want pin v0.158.0 and %+v", manifest, want)
+	}
+	if manifest.ReplacementBasedOnPin() {
+		t.Fatal("ReplacementBasedOnPin() = true for a replacement based on an older release")
+	}
+	if got, wantLine := manifest.Replacement.String(), staleReplacement; got != wantLine {
+		t.Fatalf("Replacement.String() = %q, want %q", got, wantLine)
+	}
+}
+
+func TestForkManifestReplacementBasedOnPin(t *testing.T) {
+	tests := []struct {
+		name    string
+		pin     string
+		version string
+		want    bool
+	}{
+		{name: "pseudo-version on the pin", pin: "v0.158.0", version: "v0.158.1-0.20261112140826-33b610adf7d3", want: true},
+		{name: "the pin itself", pin: "v0.158.0", version: "v0.158.0", want: true},
+		{name: "pseudo-version on a patch pin", pin: "v0.158.1", version: "v0.158.2-0.20261112140826-33b610adf7d3", want: true},
+		{name: "pseudo-version on the previous patch", pin: "v0.158.1", version: "v0.158.1-0.20261112140826-33b610adf7d3"},
+		{name: "pseudo-version on the previous minor", pin: "v0.158.0", version: "v0.157.1-0.20261112140826-33b610adf7d3"},
+		{name: "pseudo-version two patches ahead", pin: "v0.158.0", version: "v0.158.2-0.20261112140826-33b610adf7d3"},
+		{name: "pseudo-version based on no release", pin: "v0.158.0", version: "v0.0.0-20261112140826-33b610adf7d3"},
+		{name: "older plain release", pin: "v0.158.0", version: "v0.157.0"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manifest := ForkManifest{UpstreamPin: test.pin, Replacement: Replacement{Version: test.version}}
+			if got := manifest.ReplacementBasedOnPin(); got != test.want {
+				t.Fatalf("ReplacementBasedOnPin() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestReadForkManifestRejectsInvalidManifests(t *testing.T) {
+	const second = "  - go.opentelemetry.io/collector/exporter/otlpexporter => example.com/fork/otlpexporter v0.158.1-0.20261112140826-33b610adf7d3\n"
+	tests := []struct {
+		name     string
+		manifest string
+		contains string
+	}{
+		{name: "no replacement", manifest: "dist:\n  version: 2.1.0\nreceivers:\n  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0\n", contains: "exactly one replacement, got 0"},
+		{name: "two replacements", manifest: manifestWithReplacement(forkReplacement) + second, contains: "exactly one replacement, got 2"},
+		{name: "no otlpreceiver pin", manifest: "dist:\n  version: 2.1.0\nreplaces:\n  - " + forkReplacement + "\n", contains: "exactly one otlpreceiver pin, got 0"},
+		{name: "otlpreceiver pin without v", manifest: strings.Replace(manifestWithReplacement(forkReplacement), "otlpreceiver v0.158.0", "otlpreceiver 0.158.0", 1), contains: "otlpreceiver pin must be a stable semantic version"},
+		{name: "otlpreceiver pin is latest", manifest: strings.Replace(manifestWithReplacement(forkReplacement), "otlpreceiver v0.158.0", "otlpreceiver latest", 1), contains: "otlpreceiver pin must be a stable semantic version"},
+		{name: "version-form replacement", manifest: manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper v0.158.0 => example.com/fork/exporterhelper v0.158.1-0.20261112140826-33b610adf7d3"), contains: "must have the form"},
+		{name: "directory replacement", manifest: manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper => ../exporterhelper"), contains: "must have the form"},
+		{name: "replacement outside the Collector core", manifest: manifestWithReplacement("example.com/other => example.com/fork/other v0.158.1-0.20261112140826-33b610adf7d3"), contains: "outside the Collector core"},
+		{name: "unquoted version with a trailing field", manifest: "dist:\n  version: 2.1.0 extra\n" + manifestWithReplacement(forkReplacement), contains: "dist.version must be one unquoted scalar"},
+		{name: "line longer than the scanner buffer", manifest: manifestWithReplacement(forkReplacement) + "# " + strings.Repeat("x", 128*1024) + "\n", contains: "read manifest"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ReadForkManifest(strings.NewReader(test.manifest))
+			if err == nil || !strings.Contains(err.Error(), test.contains) {
+				t.Fatalf("ReadForkManifest() error = %v, want one containing %q", err, test.contains)
+			}
+		})
+	}
+}
+
+func TestResolveManifestStillRejectsAReplacementReadForkManifestAccepts(t *testing.T) {
+	manifest := manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper => example.com/fork/exporterhelper v0.157.1-0.20261112140826-33b610adf7d3")
+
+	if _, err := ReadForkManifest(strings.NewReader(manifest)); err != nil {
+		t.Fatalf("ReadForkManifest() error = %v", err)
+	}
+	_, err := ResolveManifest(strings.NewReader(manifest))
+	if err == nil || !strings.Contains(err.Error(), "is not based on the upstream pin v0.158.0; re-base the fork") {
+		t.Fatalf("ResolveManifest() error = %v, want the re-base rejection", err)
+	}
+}
+
+var rejectedPseudoVersions = map[string]string{
+	"based on no release":         "v0.0.0-20261201074141-f029baf5fe41",
+	"patch zero has no base":      "v0.166.0-0.20261201074141-f029baf5fe41",
+	"plain release":               "v0.166.1",
+	"no v prefix":                 "0.166.1-0.20261201074141-f029baf5fe41",
+	"pre-release":                 "v0.166.1-rc.1",
+	"upper-case revision":         "v0.166.1-0.20261201074141-F029BAF5FE41",
+	"revision shorter than 12":    "v0.166.1-0.20261201074141-f029baf5fe4",
+	"revision longer than 12":     "v0.166.1-0.20261201074141-f029baf5fe411",
+	"timestamp of 13 digits":      "v0.166.1-0.2026120107414-f029baf5fe41",
+	"timestamp of 15 digits":      "v0.166.1-0.202612010741411-f029baf5fe41",
+	"not a zero pre-release":      "v0.166.1-1.20261201074141-f029baf5fe41",
+	"build metadata":              "v0.166.1-0.20261201074141-f029baf5fe41+incompatible",
+	"leading zero in the patch":   "v0.166.01-0.20261201074141-f029baf5fe41",
+	"two-part release":            "v0.166-0.20261201074141-f029baf5fe41",
+	"extra suffix after revision": "v0.166.1-0.20261201074141-f029baf5fe41-extra",
+	"empty":                       "",
+}
+
+func TestPseudoVersionBase(t *testing.T) {
+	accepted := []struct {
+		version string
+		want    string
+	}{
+		{version: "v0.166.1-0.20261201074141-f029baf5fe41", want: "v0.166.0"},
+		{version: "v0.165.1-0.20261117134157-f044956987b8", want: "v0.165.0"},
+		{version: "v1.64.10-0.20261201074141-f029baf5fe41", want: "v1.64.9"},
+		{version: "v0.166.100-0.20261201074141-f029baf5fe41", want: "v0.166.99"},
+	}
+	for _, test := range accepted {
+		t.Run(test.version, func(t *testing.T) {
+			got, err := PseudoVersionBase(test.version)
+			requireNoError(t, err)
+			if got != test.want {
+				t.Fatalf("PseudoVersionBase() = %q, want %q", got, test.want)
+			}
+		})
+	}
+
+	for name, version := range rejectedPseudoVersions {
+		t.Run(name, func(t *testing.T) {
+			got, err := PseudoVersionBase(version)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", version)) {
+				t.Fatalf("PseudoVersionBase(%q) = %q, %v, want an error naming the value", version, got, err)
+			}
+		})
+	}
+}
+
+func TestPseudoVersionRevision(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		want    string
+	}{
+		{version: "v0.166.1-0.20261201074141-f029baf5fe41", want: "f029baf5fe41"},
+		{version: "v0.165.1-0.20261117134157-f044956987b8", want: "f044956987b8"},
+		{version: "v1.64.10-0.20261201074141-0123456789ab", want: "0123456789ab"},
+	} {
+		t.Run(test.version, func(t *testing.T) {
+			got, err := PseudoVersionRevision(test.version)
+			requireNoError(t, err)
+			if got != test.want {
+				t.Fatalf("PseudoVersionRevision() = %q, want %q", got, test.want)
+			}
+		})
+	}
+
+	for name, version := range rejectedPseudoVersions {
+		t.Run(name, func(t *testing.T) {
+			got, err := PseudoVersionRevision(version)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", version)) {
+				t.Fatalf("PseudoVersionRevision(%q) = %q, %v, want an error naming the value", version, got, err)
+			}
+		})
+	}
+}
+
+func TestPseudoVersion(t *testing.T) {
+	const revision = "f029baf5fe4101494b19e0eed1a53fc8d49a2208"
+	committed := time.Unix(1796110901, 0)
+
+	got, err := PseudoVersion("v0.166.0", committed, revision)
+	requireNoError(t, err)
+	if want := "v0.166.1-0.20261201074141-f029baf5fe41"; got != want {
+		t.Fatalf("PseudoVersion() = %q, want %q", got, want)
+	}
+
+	t.Run("time zone does not change the stamp", func(t *testing.T) {
+		got, err := PseudoVersion("v0.166.0", committed.In(time.FixedZone("UTC+9", 9*60*60)), revision)
+		requireNoError(t, err)
+		if want := "v0.166.1-0.20261201074141-f029baf5fe41"; got != want {
+			t.Fatalf("PseudoVersion() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("sub-second part is dropped", func(t *testing.T) {
+		got, err := PseudoVersion("v0.166.0", committed.Add(999*time.Millisecond), revision)
+		requireNoError(t, err)
+		if want := "v0.166.1-0.20261201074141-f029baf5fe41"; got != want {
+			t.Fatalf("PseudoVersion() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a revision of exactly twelve characters", func(t *testing.T) {
+		got, err := PseudoVersion("v0.166.0", committed, revision[:12])
+		requireNoError(t, err)
+		if want := "v0.166.1-0.20261201074141-f029baf5fe41"; got != want {
+			t.Fatalf("PseudoVersion() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("patch carries into a second digit", func(t *testing.T) {
+		got, err := PseudoVersion("v0.166.9", committed, revision)
+		requireNoError(t, err)
+		if want := "v0.166.10-0.20261201074141-f029baf5fe41"; got != want {
+			t.Fatalf("PseudoVersion() = %q, want %q", got, want)
+		}
+	})
+
+	rejected := map[string]struct {
+		release  string
+		revision string
+		time     time.Time
+	}{
+		"revision of 11 characters": {release: "v0.166.0", revision: revision[:11], time: committed},
+		"empty revision":            {release: "v0.166.0", revision: "", time: committed},
+		"revision not in hex":       {release: "v0.166.0", revision: "zzzzzzzzzzzz" + revision[12:], time: committed},
+		"upper-case revision":       {release: "v0.166.0", revision: strings.ToUpper(revision), time: committed},
+		"release without v":         {release: "0.166.0", revision: revision, time: committed},
+		"two-part release":          {release: "v0.166", revision: revision, time: committed},
+		"pre-release":               {release: "v0.166.0-rc.1", revision: revision, time: committed},
+		"empty release":             {release: "", revision: revision, time: committed},
+		"stamp beyond year 9999":    {release: "v0.166.0", revision: revision, time: time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for name, test := range rejected {
+		t.Run(name, func(t *testing.T) {
+			got, err := PseudoVersion(test.release, test.time, test.revision)
+			if err == nil {
+				t.Fatalf("PseudoVersion() = %q, want an error", got)
+			}
+		})
+	}
+}
+
+func TestPseudoVersionRoundTripsThroughPseudoVersionBaseAndTheManifestCheck(t *testing.T) {
+	const revision = "f029baf5fe4101494b19e0eed1a53fc8d49a2208"
+	committed := time.Unix(1796110901, 0)
+
+	for _, release := range []string{"v0.158.0", "v0.158.1", "v0.158.9", "v0.158.99", "v1.64.0"} {
+		t.Run(release, func(t *testing.T) {
+			version, err := PseudoVersion(release, committed, revision)
+			requireNoError(t, err)
+
+			base, err := PseudoVersionBase(version)
+			requireNoError(t, err)
+			if base != release {
+				t.Fatalf("PseudoVersionBase(%q) = %q, want %q", version, base, release)
+			}
+			if !(ForkManifest{UpstreamPin: release, Replacement: Replacement{Version: version}}).ReplacementBasedOnPin() {
+				t.Fatalf("ReplacementBasedOnPin() = false for %q on %s", version, release)
+			}
+		})
+	}
+
+	version, err := PseudoVersion("v0.158.0", committed, revision)
+	requireNoError(t, err)
+	resolution, err := ResolveManifest(strings.NewReader(manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper => example.com/fork/exporterhelper " + version)))
+	requireNoError(t, err)
+	if len(resolution.Replacements) != 1 || !strings.HasSuffix(resolution.Replacements[0], " "+version) {
+		t.Fatalf("ResolveManifest() replacements = %q, want one ending in %q", resolution.Replacements, version)
 	}
 }
 

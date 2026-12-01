@@ -41,13 +41,14 @@ module that drives the built binary from outside.
 | `internal/processors/spandedup/` | The `span_dedup` processor and unit tests: drops a span the next consumer already accepted, with its index in a storage extension or in memory alone. Its `go.mod` joins the dependency set `manifest resolve` checks. |
 | `config/{edge,gateway,host-agent}.yaml` | Three complete, independently loaded role profiles. |
 | `docs/` | The documentation vault, laid out under the kadmos template and selected by the root `.vault-root`. `docs/PROJECT_AGENTS.md` states its placement rules. `reference/` holds the role, redaction and adoption notes and the edge self-telemetry contract that desktop consumers read, edited in place with the profiles; `reference/redaction.md` is the canonical redaction carrier and threat boundary. `roadmaps/` holds the roadmap and deferred tasks. |
-| `tools/ci/` | Tested Go checks for manifest resolution, shared regions, built-binary contents and OCI runtime readiness. |
+| `tools/ci/` | Tested Go checks for manifest resolution, shared regions, built-binary contents and OCI runtime readiness, and the exporterhelper fork re-base. |
 | `test/harness/` | Delivery, routing, authentication, crash durability and recipient-coupling tests. |
 | `test/config/` | CI-only overlays and backend doubles. Merge semantics remain load-bearing here. |
 | `Dockerfile` | Packages the CI-built Linux binary into `scratch`; never compiles. |
 | `Formula/otelcol-otelbox.rb` | Homebrew installation channel; release literals are CI-owned. |
 | `.github/workflows/otelcol-otelbox.yml` | Build, prove and publish graph. |
 | `.github/workflows/redaction-conventions.yml` | Weekly and on-change check of the redaction key list against the current semantic conventions; separate so a scheduled run can never publish. |
+| `.github/workflows/exporterhelper-fork.yml` | On a pull request moving the core pin, re-bases the exporterhelper fork onto it through `otelbox-ci fork rebase`, pushes it and reports the replacement line; separate because it holds the fork's write token. |
 
 ## Role contract
 
@@ -381,10 +382,14 @@ handling and automerge are decided in that preset. The one local addition is
 the Collector contract the preset cannot know: regex managers for the
 `builder.yaml` pins and `UPSTREAM_VERSION` files, and a single group for every
 core and contrib Collector module, so one upstream release arrives as one pull
-request that `manifest resolve` can accept. A green pull request merges
-itself: the build, the contract checks, profile validation, the harness and both
-image checks are the review, and merging publishes nothing while `dist.version`
-is unchanged. Do not raise a dependency by hand ahead of it, and do not add a
+request that `manifest resolve` can accept. Because contrib tags its release
+after core and release age is judged per package, core modules also age two
+days longer than the preset's week, so the core pin moves last: the branch
+briefly carries contrib alone, which the check rejects, and is complete before
+the fork re-base and its human commit, which would stop Renovate from adding
+the missing half. A green pull request merges itself: the build, the contract
+checks, profile validation, the harness and both image checks are the review,
+and merging publishes nothing while `dist.version` is unchanged. Do not raise a dependency by hand ahead of it, and do not add a
 local override or a human gate in front of a check that already has a verdict.
 
 This repository declares its direct dependencies: the `require` blocks of
@@ -402,7 +407,11 @@ re-base on every Collector bump and the removal condition. `manifest resolve`
 rejects a replacement not based on the upstream pin or absent from an
 adaptation module that requires the replaced module, so a Collector pull
 request fails until the fork is re-based. Renovate leaves the fork's version
-alone; moving it is part of that re-base.
+alone; moving it is part of that re-base. The `exporterhelper-fork` workflow
+performs the re-base on that pull request, pushes the fork branch and writes the
+replacement line to its summary. A human puts the line in the three files, runs
+`go mod tidy` in both adaptation modules so their `go.sum` follows, commits
+them together, and re-bases by hand when the workflow reports a conflict.
 
 The image scan rejects a fixable HIGH or CRITICAL finding in the built binary.
 Where it names a module this repository declares, raise it there. Neither the
