@@ -1,0 +1,135 @@
+name: exporterhelper-fork
+
+# Re-bases the exporterhelper fork onto the core pin a pull request moves to and
+# writes the replacement line to the step summary; AGENTS.md describes the flow.
+#
+# EXPORTERHELPER_FORK_TOKEN is a fine-grained token for
+# abrosimov/opentelemetry-collector with contents and workflows write: the
+# release history it pushes changes upstream's workflow files. The re-base runs
+# tests that build the new release's unreviewed dependencies, so it runs in a
+# job without the token and hands a git bundle to a push job that runs no fork
+# code: one job cannot keep a secret from code it executes. The push job checks
+# the bundle's shape, not its patches, so code in the tests could substitute
+# another commit on the release; that code is a dependency compiled into the
+# binary anyway, so the check adds no boundary it could not already cross.
+#
+# A separate workflow because it holds that token, and not a required check, so
+# a re-base that needs a human never hides the build's verdict.
+
+on:
+  pull_request:
+    paths:
+      - builder.yaml
+  workflow_dispatch: {}
+
+permissions: {}
+
+# Pull requests moving to the same pin push the same fork branch; the atomic
+# push refuses the second and a re-run reuses the branch, so the group stays per
+# ref and never cancels another pull request's pending run.
+concurrency:
+  group: exporterhelper-fork-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rebase:
+    name: Re-base and test the exporterhelper fork on the core pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+    outputs:
+      bundle: ${{ steps.rebase.outputs.bundle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the fork
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: abrosimov/opentelemetry-collector
+          path: fork
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Re-base and test the fork
+        id: rebase
+        # An explicit bash enables pipefail, so tee cannot hide a failure.
+        shell: bash
+        run: |
+          git -C fork config user.name "github-actions[bot]"
+          git -C fork config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          bundle="${RUNNER_TEMP}/exporterhelper-fork.bundle"
+          go -C tools/ci run ./cmd/otelbox-ci fork rebase \
+            --manifest ../../builder.yaml \
+            --fork-dir ../../fork \
+            --bundle "$bundle" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -f "$bundle" ]; then
+            echo "bundle=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "bundle=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the re-based fork
+        if: steps.rebase.outputs.bundle == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exporterhelper-fork-bundle
+          path: ${{ runner.temp }}/exporterhelper-fork.bundle
+          if-no-files-found: error
+          retention-days: 1
+
+  push:
+    name: Push the re-based exporterhelper fork
+    needs: rebase
+    # Secrets are not passed to pull requests from forks of this repository.
+    if: >-
+      needs.rebase.outputs.bundle == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # Above the tool's own bounds: the upstream history fetch into an empty
+    # repository and the push.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the re-based fork
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: exporterhelper-fork-bundle
+          path: ${{ runner.temp }}/bundle
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Push the fork
+        shell: bash
+        env:
+          EXPORTERHELPER_FORK_TOKEN: ${{ secrets.EXPORTERHELPER_FORK_TOKEN }}
+        run: |
+          if [ -z "$EXPORTERHELPER_FORK_TOKEN" ]; then
+            echo "::error::EXPORTERHELPER_FORK_TOKEN is not set; the fork cannot be pushed"
+            exit 1
+          fi
+          go -C tools/ci run ./cmd/otelbox-ci fork push \
+            --manifest ../../builder.yaml \
+            --bundle "${RUNNER_TEMP}/bundle/exporterhelper-fork.bundle" | tee -a "$GITHUB_STEP_SUMMARY"

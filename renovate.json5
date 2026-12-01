@@ -84,6 +84,13 @@
       automerge: true,
     },
     {
+      description: 'Core modules age two days longer than the preset\'s week, so that core is the last half of a release to reach the branch. Release age is judged per package and contrib tags its release hours to a day after core; with equal ages the branch moved core first, the fork re-base and its human commit could land before contrib, and that commit stops Renovate from adding contrib to the branch. Held longer, core arrives after contrib: the branch first carries contrib alone, which `manifest resolve` rejects until core follows, and is complete by the time the core pin moves and the fork needs re-basing. A contrib release more than two days after core reverses the order again, and the check still refuses the half branch',
+      matchDatasources: ['go'],
+      matchPackageNames: ['go.opentelemetry.io/collector', 'go.opentelemetry.io/collector/**'],
+      matchUpdateTypes: ['minor', 'patch'],
+      minimumReleaseAge: '9 days',
+    },
+    {
       description: 'The exporterhelper fork named by the `replace` in builder.yaml and the wrapper go.mod files stays on the commit carrying its fix. Its default branch and tags hold upstream code without it, so any digest or version update would drop the fix silently. The fork moves only when it is re-based for a Collector release, which `manifest resolve` forces',
       matchPackageNames: ['github.com/abrosimov/opentelemetry-collector/**'],
       enabled: false,

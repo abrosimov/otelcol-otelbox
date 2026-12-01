@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/abrosimov/otelcol-otelbox/tools/ci/internal/contract"
+	"github.com/abrosimov/otelcol-otelbox/tools/ci/internal/fork"
 	"github.com/abrosimov/otelcol-otelbox/tools/ci/internal/imagecheck"
 )
 
@@ -24,7 +25,7 @@ func main() {
 
 func run(args []string, stdout io.Writer) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: otelbox-ci shared check | binary check | image smoke | manifest resolve | redaction check [options]")
+		return fmt.Errorf("usage: otelbox-ci shared check | binary check | image smoke | manifest resolve | redaction check | fork rebase | fork push [options]")
 	}
 
 	switch args[0] + " " + args[1] {
@@ -38,6 +39,10 @@ func run(args []string, stdout io.Writer) error {
 		return runManifestResolve(args[2:], stdout)
 	case "redaction check":
 		return runRedactionCheck(args[2:], stdout)
+	case "fork rebase":
+		return runForkRebase(args[2:], stdout)
+	case "fork push":
+		return runForkPush(args[2:], stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0]+" "+args[1])
 	}
@@ -68,6 +73,58 @@ func runImageSmoke(args []string, stdout io.Writer) error {
 		Timeout:    *timeout,
 		Pull:       *pull,
 	}, stdout)
+}
+
+func runForkRebase(args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("fork rebase", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	manifest := flags.String("manifest", "builder.yaml", "OCB manifest")
+	forkDir := flags.String("fork-dir", "", "clone of the exporterhelper fork, whose origin is the fork")
+	upstream := flags.String("upstream", fork.DefaultUpstream, "upstream Collector repository")
+	bundle := flags.String("bundle", "", "write the re-based branch to this git bundle for fork push")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("fork rebase does not accept positional arguments")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Standard output is the step summary, so git and test progress go to standard error.
+	return fork.Rebase(ctx, fork.Options{
+		ManifestPath: *manifest,
+		ForkDir:      *forkDir,
+		Upstream:     *upstream,
+		BundlePath:   *bundle,
+	}, stdout, os.Stderr)
+}
+
+func runForkPush(args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("fork push", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	manifest := flags.String("manifest", "builder.yaml", "OCB manifest")
+	bundle := flags.String("bundle", "", "git bundle written by fork rebase")
+	forkURL := flags.String("fork", fork.DefaultFork, "fork repository to push to")
+	upstream := flags.String("upstream", fork.DefaultUpstream, "upstream Collector repository")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("fork push does not accept positional arguments")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return fork.Push(ctx, fork.PushOptions{
+		ManifestPath: *manifest,
+		BundlePath:   *bundle,
+		Fork:         *forkURL,
+		Upstream:     *upstream,
+		Token:        os.Getenv(fork.TokenEnv),
+	}, stdout, os.Stderr)
 }
 
 type stringList []string
