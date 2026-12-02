@@ -859,14 +859,14 @@ jobs:
   formula:
     name: Refresh the Homebrew formula
     needs: [resolve, release]
-    # The publish gate restated rather than inherited, so the `contents: write`
-    # grant below is visibly conditional on it rather than on a chain the reader
-    # has to reconstruct.
+    # The publish gate restated rather than inherited, so the push below is
+    # visibly conditional on it rather than on a chain the reader has to
+    # reconstruct.
     if: needs.resolve.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # push the refreshed formula
+      contents: read # gh release download; the push goes over the deploy key
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.resolve.outputs.version }}
@@ -881,8 +881,15 @@ jobs:
         with:
           # A push event checks out a detached SHA, with nothing to commit onto.
           ref: ${{ github.ref_name }}
+          # The default branch's ruleset requires pull requests and signed
+          # commits, and a personal-account repository cannot let GITHUB_TOKEN
+          # bypass it. A write-access deploy key can, so the push goes over one
+          # (key and bypass are kept in gh-repo-settings); the bypass also
+          # admits the unsigned bot commit. Given a key, the remote is SSH.
+          ssh-key: ${{ secrets.DEFAULT_BRANCH_PUSH_KEY }}
           # Stated because the action's default has moved across major
-          # versions, and without it the push fails at the end of a good run.
+          # versions, and without it git keeps no key and the push fails at the
+          # end of a good run.
           persist-credentials: true
 
       - name: Hash the assets the release actually serves
@@ -967,8 +974,15 @@ jobs:
           fi
 
       - name: Commit and push the refreshed formula
-        # GITHUB_TOKEN pushes do not start another workflow run, so the bot
-        # commit cannot recurse even though Formula/** is in the path filters.
+        # Unlike a GITHUB_TOKEN push, a deploy-key push starts workflows, and
+        # Formula/** is in this workflow's path filters, so the commit starts
+        # one more run here; no other workflow watches Formula/**. That run
+        # builds and tests but cannot publish or recurse: this job runs only
+        # after `release` has created v${VERSION}, so its `resolve` finds the
+        # release and sets publish=false, which skips the image push, `release`
+        # and this job. A version bump the pull below picks up is published
+        # once: the concurrency group never runs the bump's own run and the one
+        # this push starts together, so whichever runs second finds the release.
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
