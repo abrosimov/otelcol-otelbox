@@ -675,13 +675,20 @@ jobs:
           --image "$IMAGE@$DIGEST"
           --config ../../test/config/image-smoke.yaml
 
+  # Scans the commits this change adds for secrets.
+  gitleaks:
+    name: gitleaks
+    permissions:
+      contents: read
+    uses: abrosimov/.github/.github/workflows/gitleaks.yml@5a187a823d67e919f8d8b0d4c14edd86892cb9eb # master
+
   # The one check the default branch requires: it fails when any job a release
   # depends on fails or is cancelled. Publishing stays outside it, so a pull
   # request is never held on a job that runs only on the default branch.
   required:
     name: required
     if: always()
-    needs: [resolve, static-check, config-bundle, build, validate-config, integration-test, image]
+    needs: [resolve, static-check, config-bundle, build, validate-config, integration-test, image, gitleaks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
