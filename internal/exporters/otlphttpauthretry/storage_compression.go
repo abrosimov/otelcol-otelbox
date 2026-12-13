@@ -43,7 +43,7 @@ func (c StorageCompression) Enabled() bool {
 }
 
 func validateStorageCompression(c StorageCompression, queue configoptional.Optional[exporterhelper.QueueBatchConfig]) error {
-	if c.Enabled() && (!queue.HasValue() || queue.Get().StorageID == nil) {
+	if c.Enabled() && (!queue.HasValue() || !queue.Get().StorageID.HasValue()) {
 		return errors.New(`"storage_compression" requires "sending_queue.storage"`)
 	}
 	return nil
