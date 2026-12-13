@@ -115,7 +115,7 @@ extensions:
 # different units; the fork counts the bytes an item takes in storage, which is
 # what lets the wrappers' zstd encoding bound compressed bytes. The wrappers own
 # compression; the fork adds no configuration and no dependency. The fork is branch
-# `persistent_queue_dispatch_durability_v0.165.0` of
+# `persistent_queue_dispatch_durability_v0.166.0` of
 # github.com/abrosimov/opentelemetry-collector, one commit per change on the
 # core tag the `gomod` pins name; it keeps upstream's module path.
 #
@@ -127,4 +127,4 @@ extensions:
 # re-bases the branch onto the new tag and moves all three lines together.
 # Remove them once an upstream release contains all three changes.
 replaces:
-  - go.opentelemetry.io/collector/exporter/exporterhelper => github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.165.1-0.20261117134157-f044956987b8
+  - go.opentelemetry.io/collector/exporter/exporterhelper => github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.166.1-0.20261201074141-f029baf5fe41
