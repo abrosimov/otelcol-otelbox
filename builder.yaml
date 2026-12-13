@@ -14,7 +14,7 @@ dist:
   version: 2.9.0
 
 receivers:
-  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.165.0
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.166.0
   # All three roles scrape their own endpoint through this, so operational
   # metrics take the same durable, queued path as everything else.
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.166.0
@@ -32,7 +32,7 @@ receivers:
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mongodbreceiver v0.166.0
 
 processors:
-  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.165.0
+  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.166.0
   # Deliberately no batchprocessor: it acknowledges into an in-memory channel
   # before the persistent exporter queue and can therefore violate the WAL
   # boundary. Every role batches inside `sending_queue` after durable enqueue.
@@ -75,15 +75,15 @@ processors:
   # path already accepted, because that recipient stores every copy. Its index
   # lives in a storage extension. Pinned at the Collector release it builds
   # against, like the wrappers below.
-  - gomod: github.com/abrosimov/otelcol-otelbox/processor/spandedup v0.165.0
+  - gomod: github.com/abrosimov/otelcol-otelbox/processor/spandedup v0.166.0
     path: ./internal/processors/spandedup
 
 exporters:
   # Thin wrappers put the persistent queue around standard upstream exporters,
   # then reclassify only authentication rejection for the outer retry sender.
-  - gomod: github.com/abrosimov/otelcol-otelbox/exporter/otlpauthretry v0.165.0
+  - gomod: github.com/abrosimov/otelcol-otelbox/exporter/otlpauthretry v0.166.0
     path: ./internal/exporters/otlpauthretry
-  - gomod: github.com/abrosimov/otelcol-otelbox/exporter/otlphttpauthretry v0.165.0
+  - gomod: github.com/abrosimov/otelcol-otelbox/exporter/otlphttpauthretry v0.166.0
     path: ./internal/exporters/otlphttpauthretry
   # CI backend double only. Role profiles never use an unaudited local sink.
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.166.0
