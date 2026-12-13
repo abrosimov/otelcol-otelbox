@@ -12,6 +12,8 @@ import (
 	"net"
 
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/config/configstorage"
 	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/collector/extension/xextension/storage"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -29,7 +31,7 @@ func TestStorageCompressionValidation(t *testing.T) {
 	config.StorageCompression = StorageCompressionZstd
 	require.ErrorContains(t, config.Validate(), `"storage_compression" requires "sending_queue.storage"`)
 	storageID := component.MustNewID("file_storage")
-	config.QueueConfig.Get().StorageID = &storageID
+	config.QueueConfig.Get().StorageID = configoptional.Some(configstorage.ID(storageID))
 	require.NoError(t, config.Validate())
 }
 
@@ -54,7 +56,7 @@ func TestPersistentQueueStoresZstdFramesAndReadsThemBack(t *testing.T) {
 	compressing := NewFactory().CreateDefaultConfig().(*Config)
 	compressing.ClientConfig.Endpoint = "127.0.0.1:1"
 	compressing.ClientConfig.TLS.Insecure = true
-	compressing.QueueConfig.Get().StorageID = &storageID
+	compressing.QueueConfig.Get().StorageID = configoptional.Some(configstorage.ID(storageID))
 	compressing.RetryConfig.InitialInterval = 10 * time.Millisecond
 	compressing.StorageCompression = StorageCompressionZstd
 
@@ -77,7 +79,7 @@ func TestPersistentQueueStoresZstdFramesAndReadsThemBack(t *testing.T) {
 	plain := NewFactory().CreateDefaultConfig().(*Config)
 	plain.ClientConfig.Endpoint = listener.Addr().String()
 	plain.ClientConfig.TLS.Insecure = true
-	plain.QueueConfig.Get().StorageID = &storageID
+	plain.QueueConfig.Get().StorageID = configoptional.Some(configstorage.ID(storageID))
 	reopened, err := NewFactory().CreateTraces(context.Background(), settings, plain)
 	require.NoError(t, err)
 	require.NoError(t, reopened.Start(context.Background(), host))
