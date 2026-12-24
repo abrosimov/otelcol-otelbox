@@ -70,7 +70,7 @@ processors:
   # a slice, which `redaction/secrets` does not inspect under
   # `redact_all_types: false` — that would be an injected value exempt from the
   # control every other one passes.
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.166.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v1.6.0
   # Local: drops a selected-trace span whose (trace_id, span_id) the recipient
   # path already accepted, because that recipient stores every copy. Its index
   # lives in a storage extension. Pinned at the Collector release it builds
