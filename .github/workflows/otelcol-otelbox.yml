@@ -680,7 +680,7 @@ jobs:
     name: gitleaks
     permissions:
       contents: read
-    uses: abrosimov/.github/.github/workflows/gitleaks.yml@692736a03b9026798f37ec91c9fd2b8cb62d0443 # master
+    uses: abrosimov/.github/.github/workflows/gitleaks.yml@57832b228ebad54d9311d6ad54dbb9279c847913 # master
 
   # The one check the default branch requires: it fails when any job a release
   # depends on fails or is cancelled. Publishing stays outside it, so a pull
