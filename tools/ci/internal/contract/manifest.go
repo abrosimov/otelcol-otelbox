@@ -24,16 +24,30 @@ type componentPin struct {
 	version string
 }
 
+func (pin componentPin) contrib() bool {
+	return strings.HasPrefix(pin.module, contribModulePrefix)
+}
+
+func (pin componentPin) major() (string, error) {
+	parts := semanticVersion.FindStringSubmatch(strings.TrimPrefix(pin.version, "v"))
+	if !strings.HasPrefix(pin.version, "v") || parts == nil || (parts[1] != "0" && parts[1] != "1") {
+		return "", fmt.Errorf("component pin %s %s must be a v0 or v1 semantic version prefixed with v", pin.module, pin.version)
+	}
+	return parts[1], nil
+}
+
+// UpstreamPin is the Collector release; StablePin is the core release of the
+// modules the Collector has declared stable, empty when the manifest pins none.
 type ManifestResolution struct {
 	Version         string
 	UpstreamPin     string
 	UpstreamVersion string
+	StablePin       string
 	Replacements    []string
 }
 
 type scannedManifest struct {
 	versions      []string
-	upstreamPins  []string
 	componentPins []componentPin
 	replacements  [][]string
 }
@@ -61,9 +75,6 @@ func scanManifest(input io.Reader) (scannedManifest, error) {
 			continue
 		}
 		manifest.componentPins = append(manifest.componentPins, componentPin{module: fields[2], version: fields[3]})
-		if fields[2] == "go.opentelemetry.io/collector/receiver/otlpreceiver" {
-			manifest.upstreamPins = append(manifest.upstreamPins, fields[3])
-		}
 	}
 	if err := scanner.Err(); err != nil {
 		return scannedManifest{}, fmt.Errorf("read manifest: %w", err)
@@ -71,15 +82,36 @@ func scanManifest(input io.Reader) (scannedManifest, error) {
 	return manifest, nil
 }
 
+// A module the Collector declares stable leaves the release's v0 line for its
+// own v1 line, so the release is the version the v0 core and local pins share.
 func (manifest scannedManifest) upstreamPin() (string, error) {
-	if len(manifest.upstreamPins) != 1 {
-		return "", fmt.Errorf("manifest must contain exactly one otlpreceiver pin, got %d", len(manifest.upstreamPins))
+	upstreamPin := ""
+	for _, pin := range manifest.componentPins {
+		if pin.contrib() {
+			continue
+		}
+		major, err := pin.major()
+		if err != nil {
+			return "", err
+		}
+		if major != "0" {
+			continue
+		}
+		if upstreamPin, err = sameRelease("component", upstreamPin, pin.version); err != nil {
+			return "", err
+		}
 	}
-	upstreamPin := manifest.upstreamPins[0]
-	if !strings.HasPrefix(upstreamPin, "v") || !semanticVersion.MatchString(strings.TrimPrefix(upstreamPin, "v")) {
-		return "", fmt.Errorf("otlpreceiver pin must be a stable semantic version prefixed with v, got %q", upstreamPin)
+	if upstreamPin == "" {
+		return "", fmt.Errorf("manifest must pin at least one v0 Collector core or local component, whose version names the Collector release")
 	}
 	return upstreamPin, nil
+}
+
+func sameRelease(kind, release, version string) (string, error) {
+	if release != "" && version != release {
+		return "", fmt.Errorf("manifest mixes %s pins %s and %s", kind, release, version)
+	}
+	return version, nil
 }
 
 func ResolveManifest(input io.Reader) (ManifestResolution, error) {
@@ -98,7 +130,8 @@ func ResolveManifest(input io.Reader) (ManifestResolution, error) {
 	if err != nil {
 		return ManifestResolution{}, err
 	}
-	if err := checkComponentPins(manifest.componentPins, upstreamPin); err != nil {
+	stablePin, err := checkComponentPins(manifest.componentPins, upstreamPin)
+	if err != nil {
 		return ManifestResolution{}, err
 	}
 	normalised := make([]string, 0, len(manifest.replacements))
@@ -113,30 +146,39 @@ func ResolveManifest(input io.Reader) (ManifestResolution, error) {
 		Version:         versions[0],
 		UpstreamPin:     upstreamPin,
 		UpstreamVersion: strings.TrimPrefix(upstreamPin, "v"),
+		StablePin:       stablePin,
 		Replacements:    normalised,
 	}, nil
 }
 
-// Contrib cuts patch releases, such as v0.164.1, on top of an unchanged core release.
-func checkComponentPins(pins []componentPin, upstreamPin string) error {
-	contribPin := ""
+// Contrib cuts patch releases, such as v0.164.1, on top of an unchanged core
+// release. Stable v1 lines are numbered independently, so a stable contrib
+// release can be held only to itself, not to the core release.
+func checkComponentPins(pins []componentPin, upstreamPin string) (string, error) {
+	stablePin, contribPin, contribStablePin := "", "", ""
 	for _, pin := range pins {
-		if !strings.HasPrefix(pin.module, contribModulePrefix) {
-			if pin.version != upstreamPin {
-				return fmt.Errorf("manifest mixes component pins %s and %s", upstreamPin, pin.version)
-			}
-			continue
+		major, err := pin.major()
+		if err != nil {
+			return "", err
 		}
-		if contribPin == "" {
-			contribPin = pin.version
-		} else if pin.version != contribPin {
-			return fmt.Errorf("manifest mixes contrib pins %s and %s", contribPin, pin.version)
+		switch {
+		case !pin.contrib() && major == "0":
+			_, err = sameRelease("component", upstreamPin, pin.version)
+		case !pin.contrib():
+			stablePin, err = sameRelease("stable component", stablePin, pin.version)
+		case major == "0":
+			contribPin, err = sameRelease("contrib", contribPin, pin.version)
+		default:
+			contribStablePin, err = sameRelease("stable contrib", contribStablePin, pin.version)
+		}
+		if err != nil {
+			return "", err
 		}
 	}
 	if contribPin != "" && !onPatchLine(contribPin, upstreamPin) {
-		return fmt.Errorf("contrib pin %s is not a contrib release on the core line of %s", contribPin, upstreamPin)
+		return "", fmt.Errorf("contrib pin %s is not a contrib release on the core line of %s", contribPin, upstreamPin)
 	}
-	return nil
+	return stablePin, nil
 }
 
 func onPatchLine(version, release string) bool {
