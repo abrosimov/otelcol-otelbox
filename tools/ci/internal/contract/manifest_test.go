@@ -141,6 +141,23 @@ func TestResolveManifestRejectsPinsThatNameNoSingleRelease(t *testing.T) {
 	}
 }
 
+func TestResolveManifestRejectsAGomodEntryThatIsNotAModuleAndAVersion(t *testing.T) {
+	const core = "go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0"
+	const exporter = "go.opentelemetry.io/collector/exporter/otlpexporter"
+
+	for name, entry := range map[string]string{
+		"trailing comment": exporter + " v0.158.0 # held back",
+		"no version":       exporter,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ResolveManifest(strings.NewReader(manifestWithPins(core, entry)))
+			if err == nil || !strings.Contains(err.Error(), `must be "- gomod: <module> <version>"`) {
+				t.Fatalf("ResolveManifest() error = %v, want the gomod form rejection", err)
+			}
+		})
+	}
+}
+
 func manifestWithContribPins(corePin string, contribPins ...string) string {
 	manifest := "dist:\n  version: 2.1.0\nreceivers:\n  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver " + corePin + "\nprocessors:\n  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor " + corePin + "\n"
 	for index, pin := range contribPins {
@@ -446,6 +463,7 @@ func TestReadForkManifestRejectsInvalidManifests(t *testing.T) {
 		{name: "version-form replacement", manifest: manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper v0.158.0 => example.com/fork/exporterhelper v0.158.1-0.20261112140826-33b610adf7d3"), contains: "must have the form"},
 		{name: "directory replacement", manifest: manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper => ../exporterhelper"), contains: "must have the form"},
 		{name: "replacement outside the Collector core", manifest: manifestWithReplacement("example.com/other => example.com/fork/other v0.158.1-0.20261112140826-33b610adf7d3"), contains: "outside the Collector core"},
+		{name: "gomod entry with a trailing comment", manifest: manifestWithPins("go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0", "go.opentelemetry.io/collector/exporter/otlpexporter v0.158.0 # held back") + "replaces:\n  - " + forkReplacement + "\n", contains: `must be "- gomod: <module> <version>"`},
 		{name: "unquoted version with a trailing field", manifest: "dist:\n  version: 2.1.0 extra\n" + manifestWithReplacement(forkReplacement), contains: "dist.version must be one unquoted scalar"},
 		{name: "line longer than the scanner buffer", manifest: manifestWithReplacement(forkReplacement) + "# " + strings.Repeat("x", 128*1024) + "\n", contains: "read manifest"},
 	}
