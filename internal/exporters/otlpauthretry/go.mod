@@ -94,4 +94,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace go.opentelemetry.io/collector/exporter/exporterhelper => github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.166.1-0.20261201074141-f029baf5fe41
+replace go.opentelemetry.io/collector/exporter/exporterhelper => github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.167.1-0.20261231214312-4b0f11eca658

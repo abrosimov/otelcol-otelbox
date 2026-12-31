@@ -1,7 +1,7 @@
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
-github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.166.1-0.20261201074141-f029baf5fe41 h1:0Zr/+uMdC+JUd3Nngl8HoQ/yQuQnODJspEEQpSrpQbI=
-github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.166.1-0.20261201074141-f029baf5fe41/go.mod h1:Iz8c/5Y2BCCudnZk07GMJswHDEPr9v7gbaT5tqlHQWA=
+github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.167.1-0.20261231214312-4b0f11eca658 h1:nMANSmS7OVEVjWj4CAgPI5datkal0ULkQ3ygwzqWEBQ=
+github.com/abrosimov/opentelemetry-collector/exporter/exporterhelper v0.167.1-0.20261231214312-4b0f11eca658/go.mod h1:ghYo3WDIOfb8AjoVvf1ta0e+0qY8g4+FwTzhZN9urkE=
 github.com/cenkalti/backoff/v7 v7.0.3 h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
 github.com/cenkalti/backoff/v7 v7.0.3/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
@@ -131,8 +131,8 @@ go.opentelemetry.io/collector/extension/extensionmiddleware v0.167.0 h1:GOcTtSUz
 go.opentelemetry.io/collector/extension/extensionmiddleware v0.167.0/go.mod h1:27jY6Y6uuC2E+8cvkByfc/GSNvd5X83hd1R+JHPicxA=
 go.opentelemetry.io/collector/extension/extensionmiddleware/extensionmiddlewaretest v0.167.0 h1:gHlFfcpG8R5a0IKdoqMFBn0fwGAyOYV6EzZz8uEfLYI=
 go.opentelemetry.io/collector/extension/extensionmiddleware/extensionmiddlewaretest v0.167.0/go.mod h1:iuIaOF/nURfS9RX7RjPFe3BYX/cb98hqsbtLbgNAxQg=
-go.opentelemetry.io/collector/extension/extensiontest v0.166.0 h1:RG6BlGKReUHeuGvllMWGfvgrpmdyZPEBiuU/3nf32Qc=
-go.opentelemetry.io/collector/extension/extensiontest v0.166.0/go.mod h1:mfLT4roVoebYXn+0Tq63l6Bv3/XvxPnBZEPZm0h0lz8=
+go.opentelemetry.io/collector/extension/extensiontest v0.167.0 h1:VBShYLgp9aYu6LTaxMvFljFlzaWBXt6mMawIkorbDh4=
+go.opentelemetry.io/collector/extension/extensiontest v0.167.0/go.mod h1:r7WC/2mTDVpfETCdFSQCLAi4jshlIpb15xMSTy4pN8A=
 go.opentelemetry.io/collector/extension/xextension v0.167.0 h1:pPDqluLoYeaoMUUWIzM5P6dSjCXWd49YQquFeYYkwhw=
 go.opentelemetry.io/collector/extension/xextension v0.167.0/go.mod h1:HiRXdSmFJiukyWO6nN1SD+WHFSnkm/zHEGXUR90gaTc=
 go.opentelemetry.io/collector/featuregate v1.73.0 h1:bWcLFafHukeQREP8pxl7vYyC/SdbVmfEfo5d3Y9VS1k=
