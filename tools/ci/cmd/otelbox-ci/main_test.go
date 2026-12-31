@@ -36,6 +36,56 @@ func TestRunRejectsIncompleteAndUnknownCommands(t *testing.T) {
 	}
 }
 
+func TestRunManifestResolveReconcilesTheStablePins(t *testing.T) {
+	const resolved = "version=2.1.0\nupstream_pin=v0.167.0\nupstream_version=0.167.0\n"
+	tests := []struct {
+		name         string
+		receiverPin  string
+		modulePin    string
+		wantStdout   string
+		wantContains string
+	}{
+		{name: "manifest and adaptation module disagree", receiverPin: "v1.73.0", modulePin: "v1.74.0", wantContains: "builder.yaml pins the stable Collector release v1.73.0, but the adaptation modules require v1.74.0"},
+		{name: "manifest and adaptation module agree", receiverPin: "v1.73.0", modulePin: "v1.73.0", wantStdout: resolved + "stable_pin=v1.73.0\n"},
+		{name: "only the manifest names a stable pin", receiverPin: "v1.73.0", wantStdout: resolved + "stable_pin=v1.73.0\n"},
+		{name: "only the adaptation module names a stable pin", receiverPin: "v0.167.0", modulePin: "v1.73.0", wantStdout: resolved + "stable_pin=v1.73.0\n"},
+		{name: "no stable pin anywhere", receiverPin: "v0.167.0", wantStdout: resolved},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			manifest := filepath.Join(directory, "builder.yaml")
+			content := "dist:\n  version: 2.1.0\nreceivers:\n  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver " + test.receiverPin + "\nprocessors:\n  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0\n"
+			if err := os.WriteFile(manifest, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"manifest", "resolve", "--manifest", manifest}
+			if test.modulePin != "" {
+				module := filepath.Join(directory, "go.mod")
+				requirements := "module example\nrequire (\n\tgo.opentelemetry.io/collector/exporter/otlpexporter v0.167.0\n\tgo.opentelemetry.io/collector/component " + test.modulePin + "\n)\n"
+				if err := os.WriteFile(module, []byte(requirements), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--adaptation-module", module)
+			}
+			var stdout bytes.Buffer
+
+			err := run(args, &stdout)
+
+			if test.wantContains == "" && err != nil {
+				t.Fatalf("run() error = %v", err)
+			}
+			if test.wantContains != "" && (err == nil || !strings.Contains(err.Error(), test.wantContains)) {
+				t.Fatalf("run() error = %v, want one containing %q", err, test.wantContains)
+			}
+			if stdout.String() != test.wantStdout {
+				t.Fatalf("stdout = %q, want %q", stdout.String(), test.wantStdout)
+			}
+		})
+	}
+}
+
 func writeForkManifest(t *testing.T, replacementVersion string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "builder.yaml")
