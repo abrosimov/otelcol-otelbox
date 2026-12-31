@@ -99,6 +99,17 @@
       minimumReleaseAge: '7 days',
     },
     {
+      description: 'While `separateMajorMinor` is on, Renovate prefixes the group slug of a major with `major-`, so the move from v0 still opened a second branch beside the group\'s. Renovate decides the separation before it knows the update type, so this rule matches the v0 modules alone. For them it changes only one thing: when a v1 release exists, Renovate offers that one update rather than a v0 minor beside it',
+      matchDatasources: ['go'],
+      matchPackageNames: [
+        'go.opentelemetry.io/collector',
+        'go.opentelemetry.io/collector/**',
+        'github.com/open-telemetry/opentelemetry-collector-contrib/**',
+      ],
+      matchCurrentVersion: '/^v?0\\./',
+      separateMajorMinor: false,
+    },
+    {
       description: 'A stabilised core module ages like every other core module, for the reason the next rule gives',
       matchDatasources: ['go'],
       matchPackageNames: ['go.opentelemetry.io/collector', 'go.opentelemetry.io/collector/**'],
