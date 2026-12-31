@@ -364,11 +364,14 @@ load and conceal adoption drift.
 - patch: same component/configuration contract rebuilt.
 
 Upstream module versions never appear in the artefact version. The workflow
-derives OCB's version from the `otlpreceiver` pin and rejects any other `gomod`
-pin, `UPSTREAM_VERSION` file or wrapper Collector requirement that disagrees.
-The one tolerance is contrib, which cuts patch releases on an unchanged core:
-every contrib pin must name one release, on the core pin's minor line and at
-or above its patch.
+derives OCB's version from the one release every v0 core `gomod` pin names,
+and rejects any other v0 core pin, `UPSTREAM_VERSION` file or wrapper v0
+Collector requirement that disagrees. Stabilised core modules, such as
+`otlpreceiver` from v0.167.0, are published only on the v1 line: every v1 core
+pin and every v1 wrapper requirement must name one other release. The one
+tolerance is contrib, which cuts patch releases on an unchanged core: every v0
+contrib pin must name one release, on the core pin's minor line and at or above
+its patch, and every stabilised v1 contrib pin must name one contrib release.
 Go is pinned exactly — never to a range — in the workflows' `setup-go` steps,
 which are the one place to read or change it, and every step carries the same
 version. The exact pin exists because a Go
