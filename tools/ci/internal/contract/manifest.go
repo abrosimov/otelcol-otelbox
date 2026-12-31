@@ -71,8 +71,11 @@ func scanManifest(input io.Reader) (scannedManifest, error) {
 			manifest.replacements = append(manifest.replacements, fields[1:])
 			continue
 		}
-		if len(fields) != 4 || fields[0] != "-" || fields[1] != "gomod:" {
+		if len(fields) < 2 || fields[0] != "-" || fields[1] != "gomod:" {
 			continue
+		}
+		if len(fields) != 4 {
+			return scannedManifest{}, fmt.Errorf("gomod entry %q must be \"- gomod: <module> <version>\" with no trailing text", strings.TrimSpace(line))
 		}
 		manifest.componentPins = append(manifest.componentPins, componentPin{module: fields[2], version: fields[3]})
 	}
