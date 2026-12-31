@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -168,9 +169,12 @@ func runManifestResolve(args []string, stdout io.Writer) error {
 	if err := contract.CheckAdaptationVersions(resolution.UpstreamPin, adaptations); err != nil {
 		return err
 	}
-	stablePin, err := contract.CheckAdaptationModules(resolution.UpstreamPin, adaptationModules)
+	adaptationStablePin, err := contract.CheckAdaptationModules(resolution.UpstreamPin, adaptationModules)
 	if err != nil {
 		return err
+	}
+	if resolution.StablePin != "" && adaptationStablePin != "" && resolution.StablePin != adaptationStablePin {
+		return fmt.Errorf("builder.yaml pins the stable Collector release %s, but the adaptation modules require %s", resolution.StablePin, adaptationStablePin)
 	}
 	if err := contract.CheckAdaptationReplacements(resolution.Replacements, adaptationModules); err != nil {
 		return err
@@ -179,7 +183,7 @@ func runManifestResolve(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "version=%s\n", resolution.Version)
 	fmt.Fprintf(stdout, "upstream_pin=%s\n", resolution.UpstreamPin)
 	fmt.Fprintf(stdout, "upstream_version=%s\n", resolution.UpstreamVersion)
-	if stablePin != "" {
+	if stablePin := cmp.Or(adaptationStablePin, resolution.StablePin); stablePin != "" {
 		fmt.Fprintf(stdout, "stable_pin=%s\n", stablePin)
 	}
 	return nil

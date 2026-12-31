@@ -22,8 +22,139 @@ exporters:
 	if err != nil {
 		t.Fatalf("ResolveManifest() error = %v", err)
 	}
-	if resolution.Version != "2.1.0" || resolution.UpstreamPin != "v0.158.0" || resolution.UpstreamVersion != "0.158.0" {
+	if resolution.Version != "2.1.0" || resolution.UpstreamPin != "v0.158.0" || resolution.UpstreamVersion != "0.158.0" || resolution.StablePin != "" {
 		t.Fatalf("ResolveManifest() = %#v", resolution)
+	}
+}
+
+func manifestWithPins(pins ...string) string {
+	manifest := "dist:\n  version: 2.1.0\nreceivers:\n"
+	for _, pin := range pins {
+		manifest += "  - gomod: " + pin + "\n"
+	}
+	return manifest
+}
+
+func TestResolveManifestDerivesTheReleaseFromTheV0Pins(t *testing.T) {
+	for name, test := range map[string]struct {
+		pins      []string
+		stablePin string
+	}{
+		"otlpreceiver and transformprocessor are stable": {
+			pins: []string{
+				"go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0",
+				"go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0",
+				"github.com/abrosimov/otelcol-otelbox/processor/spandedup v0.167.0",
+				"github.com/abrosimov/otelcol-otelbox/exporter/otlpauthretry v0.167.0",
+				"github.com/abrosimov/otelcol-otelbox/exporter/otlphttpauthretry v0.167.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.167.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.167.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v1.6.0",
+			},
+			stablePin: "v1.73.0",
+		},
+		"several stable pins agree within core and within contrib": {
+			pins: []string{
+				"go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0",
+				"go.opentelemetry.io/collector/exporter/otlpexporter v1.73.0",
+				"go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v1.6.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v1.6.0",
+			},
+			stablePin: "v1.73.0",
+		},
+		"a stable contrib pin is no stable core pin": {
+			pins: []string{
+				"go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v1.6.0",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resolution, err := ResolveManifest(strings.NewReader(manifestWithPins(test.pins...)))
+			requireNoError(t, err)
+			if resolution.UpstreamPin != "v0.167.0" || resolution.UpstreamVersion != "0.167.0" || resolution.StablePin != test.stablePin {
+				t.Fatalf("ResolveManifest() = %#v, want pin v0.167.0, version 0.167.0 and stable pin %q", resolution, test.stablePin)
+			}
+		})
+	}
+}
+
+func TestResolveManifestRejectsPinsThatNameNoSingleRelease(t *testing.T) {
+	const core = "go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0"
+	tests := []struct {
+		name     string
+		pins     []string
+		contains string
+	}{
+		{
+			name: "no v0 core or local pin",
+			pins: []string{
+				"go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.167.0",
+			},
+			contains: "at least one v0 Collector core or local component",
+		},
+		{
+			name: "two stable core releases",
+			pins: []string{
+				core,
+				"go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0",
+				"go.opentelemetry.io/collector/exporter/otlpexporter v1.74.0",
+			},
+			contains: "mixes stable component pins v1.73.0 and v1.74.0",
+		},
+		{
+			name: "two stable contrib releases",
+			pins: []string{
+				core,
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v1.6.0",
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v1.7.0",
+			},
+			contains: "mixes stable contrib pins v1.6.0 and v1.7.0",
+		},
+		{
+			name: "v2 core pin",
+			pins: []string{
+				core,
+				"go.opentelemetry.io/collector/receiver/otlpreceiver v2.0.0",
+			},
+			contains: "otlpreceiver v2.0.0 must be a v0 or v1 semantic version",
+		},
+		{
+			name: "v2 contrib pin",
+			pins: []string{
+				core,
+				"github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v2.0.0",
+			},
+			contains: "transformprocessor v2.0.0 must be a v0 or v1 semantic version",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ResolveManifest(strings.NewReader(manifestWithPins(test.pins...)))
+			if err == nil || !strings.Contains(err.Error(), test.contains) {
+				t.Fatalf("ResolveManifest() error = %v, want one containing %q", err, test.contains)
+			}
+		})
+	}
+}
+
+func TestResolveManifestRejectsAGomodEntryThatIsNotAModuleAndAVersion(t *testing.T) {
+	const core = "go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0"
+	const exporter = "go.opentelemetry.io/collector/exporter/otlpexporter"
+
+	for name, entry := range map[string]string{
+		"trailing comment": exporter + " v0.158.0 # held back",
+		"no version":       exporter,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ResolveManifest(strings.NewReader(manifestWithPins(core, entry)))
+			if err == nil || !strings.Contains(err.Error(), `must be "- gomod: <module> <version>"`) {
+				t.Fatalf("ResolveManifest() error = %v, want the gomod form rejection", err)
+			}
+		})
 	}
 }
 
@@ -41,9 +172,17 @@ func TestResolveManifestAcceptsAContribPatchReleaseOnTheCoreMinorLine(t *testing
 			resolution, err := ResolveManifest(strings.NewReader(manifestWithContribPins("v0.158.0", contribPin, contribPin)))
 			requireNoError(t, err)
 			if resolution.UpstreamPin != "v0.158.0" || resolution.UpstreamVersion != "0.158.0" {
-				t.Fatalf("ResolveManifest() = %#v, want the otlpreceiver pin v0.158.0", resolution)
+				t.Fatalf("ResolveManifest() = %#v, want the core pin v0.158.0", resolution)
 			}
 		})
+	}
+}
+
+func TestResolveManifestDoesNotHoldAStableContribPinToTheCoreRelease(t *testing.T) {
+	resolution, err := ResolveManifest(strings.NewReader(manifestWithContribPins("v0.158.0", "v1.158.0")))
+	requireNoError(t, err)
+	if resolution.UpstreamPin != "v0.158.0" || resolution.StablePin != "" {
+		t.Fatalf("ResolveManifest() = %#v, want pin v0.158.0 and no stable core pin", resolution)
 	}
 }
 
@@ -57,9 +196,9 @@ func TestResolveManifestRejectsContribPinsOffTheCorePatchLine(t *testing.T) {
 		{name: "next contrib minor", corePin: "v0.158.0", contrib: []string{"v0.159.0"}, contains: "not a contrib release on the core line"},
 		{name: "previous contrib minor", corePin: "v0.158.0", contrib: []string{"v0.157.3"}, contains: "not a contrib release on the core line"},
 		{name: "contrib behind a core patch", corePin: "v0.158.1", contrib: []string{"v0.158.0"}, contains: "not a contrib release on the core line"},
-		{name: "contrib major differs", corePin: "v0.158.0", contrib: []string{"v1.158.0"}, contains: "not a contrib release on the core line"},
-		{name: "contrib pre-release", corePin: "v0.158.0", contrib: []string{"v0.158.1-rc.1"}, contains: "not a contrib release on the core line"},
-		{name: "contrib without v prefix", corePin: "v0.158.0", contrib: []string{"0.158.1"}, contains: "not a contrib release on the core line"},
+		{name: "v0 contrib off the line beside a stable contrib", corePin: "v0.158.0", contrib: []string{"v1.6.0", "v0.159.0"}, contains: "contrib pin v0.159.0 is not a contrib release on the core line"},
+		{name: "contrib pre-release", corePin: "v0.158.0", contrib: []string{"v0.158.1-rc.1"}, contains: "v0.158.1-rc.1 must be a v0 or v1 semantic version"},
+		{name: "contrib without v prefix", corePin: "v0.158.0", contrib: []string{"0.158.1"}, contains: "0.158.1 must be a v0 or v1 semantic version"},
 		{name: "two contrib releases", corePin: "v0.158.0", contrib: []string{"v0.158.0", "v0.158.1"}, contains: "mixes contrib pins"},
 	}
 
@@ -73,7 +212,7 @@ func TestResolveManifestRejectsContribPinsOffTheCorePatchLine(t *testing.T) {
 	}
 }
 
-func TestResolveManifestHoldsNonContribPinsToTheOtlpreceiverPin(t *testing.T) {
+func TestResolveManifestHoldsV0NonContribPinsToOneRelease(t *testing.T) {
 	for name, manifest := range map[string]string{
 		"core module on a patch the core never released": "dist:\n  version: 2.1.0\nreceivers:\n  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0\nprocessors:\n  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.158.1\n",
 		"local module on the contrib patch":              "dist:\n  version: 2.1.0\nreceivers:\n  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0\n  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.158.1\nexporters:\n  - gomod: github.com/abrosimov/otelcol-otelbox/exporter/otlpauthretry v0.158.1\n",
@@ -264,6 +403,23 @@ func TestReadForkManifest(t *testing.T) {
 	}
 }
 
+func TestReadForkManifestDerivesTheReleaseFromTheV0Pins(t *testing.T) {
+	const replacement = "go.opentelemetry.io/collector/exporter/exporterhelper => example.com/fork/exporterhelper v0.167.1-0.20261112140826-33b610adf7d3"
+
+	manifest, err := ReadForkManifest(strings.NewReader(manifestWithPins(
+		"go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0",
+		"go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0",
+	) + "replaces:\n  - " + replacement + "\n"))
+
+	requireNoError(t, err)
+	if manifest.UpstreamPin != "v0.167.0" || manifest.Replacement.String() != replacement {
+		t.Fatalf("ReadForkManifest() = %+v, want pin v0.167.0 and %q", manifest, replacement)
+	}
+	if !manifest.ReplacementBasedOnPin() {
+		t.Fatal("ReplacementBasedOnPin() = false for a replacement based on v0.167.0")
+	}
+}
+
 func TestForkManifestReplacementBasedOnPin(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -300,12 +456,14 @@ func TestReadForkManifestRejectsInvalidManifests(t *testing.T) {
 	}{
 		{name: "no replacement", manifest: "dist:\n  version: 2.1.0\nreceivers:\n  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0\n", contains: "exactly one replacement, got 0"},
 		{name: "two replacements", manifest: manifestWithReplacement(forkReplacement) + second, contains: "exactly one replacement, got 2"},
-		{name: "no otlpreceiver pin", manifest: "dist:\n  version: 2.1.0\nreplaces:\n  - " + forkReplacement + "\n", contains: "exactly one otlpreceiver pin, got 0"},
-		{name: "otlpreceiver pin without v", manifest: strings.Replace(manifestWithReplacement(forkReplacement), "otlpreceiver v0.158.0", "otlpreceiver 0.158.0", 1), contains: "otlpreceiver pin must be a stable semantic version"},
-		{name: "otlpreceiver pin is latest", manifest: strings.Replace(manifestWithReplacement(forkReplacement), "otlpreceiver v0.158.0", "otlpreceiver latest", 1), contains: "otlpreceiver pin must be a stable semantic version"},
+		{name: "no v0 core or local pin", manifest: "dist:\n  version: 2.1.0\nreplaces:\n  - " + forkReplacement + "\n", contains: "at least one v0 Collector core or local component"},
+		{name: "two v0 releases", manifest: manifestWithPins("go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.158.0", "github.com/abrosimov/otelcol-otelbox/processor/spandedup v0.157.0") + "replaces:\n  - " + forkReplacement + "\n", contains: "manifest mixes component pins v0.158.0 and v0.157.0"},
+		{name: "core pin without v", manifest: strings.Replace(manifestWithReplacement(forkReplacement), "otlpreceiver v0.158.0", "otlpreceiver 0.158.0", 1), contains: "otlpreceiver 0.158.0 must be a v0 or v1 semantic version"},
+		{name: "core pin is latest", manifest: strings.Replace(manifestWithReplacement(forkReplacement), "otlpreceiver v0.158.0", "otlpreceiver latest", 1), contains: "otlpreceiver latest must be a v0 or v1 semantic version"},
 		{name: "version-form replacement", manifest: manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper v0.158.0 => example.com/fork/exporterhelper v0.158.1-0.20261112140826-33b610adf7d3"), contains: "must have the form"},
 		{name: "directory replacement", manifest: manifestWithReplacement("go.opentelemetry.io/collector/exporter/exporterhelper => ../exporterhelper"), contains: "must have the form"},
 		{name: "replacement outside the Collector core", manifest: manifestWithReplacement("example.com/other => example.com/fork/other v0.158.1-0.20261112140826-33b610adf7d3"), contains: "outside the Collector core"},
+		{name: "gomod entry with a trailing comment", manifest: manifestWithPins("go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0", "go.opentelemetry.io/collector/exporter/otlpexporter v0.158.0 # held back") + "replaces:\n  - " + forkReplacement + "\n", contains: `must be "- gomod: <module> <version>"`},
 		{name: "unquoted version with a trailing field", manifest: "dist:\n  version: 2.1.0 extra\n" + manifestWithReplacement(forkReplacement), contains: "dist.version must be one unquoted scalar"},
 		{name: "line longer than the scanner buffer", manifest: manifestWithReplacement(forkReplacement) + "# " + strings.Repeat("x", 128*1024) + "\n", contains: "read manifest"},
 	}
